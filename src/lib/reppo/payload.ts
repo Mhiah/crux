@@ -3,9 +3,9 @@ import type { Claim, ResearchProject } from "../types";
 /** Keep an evidence-linked sample well under Reppo's published 50 KB text cap. */
 const MAX_PAYLOAD_BYTES = 18_000;
 
-/** Reppo's currently deployed gateway requires 1-10 criteria as plain strings.
- * A Reppo-maintained legacy lease fixture confirms the string[] shape.
- * Keep these specific to Crux's evidence-first research, not generic "accuracy" grades.
+/** The questions Crux asks the reviewers to judge. Reppo's Eval Router has no separate criteria
+ * field, so they are written into the submission itself. Keep these specific to Crux's
+ * evidence-first research, not generic "accuracy" grades.
  */
 export const CRUX_REVIEW_CRITERIA = [
   "Do the cited source quotations support the report's key factual claims, without unsupported leaps?",
@@ -80,14 +80,24 @@ export function buildReppoPayload(project: ResearchProject) {
   if (bytes(payload) > MAX_PAYLOAD_BYTES) {
     throw new Error("The compressed research trace is still too large.");
   }
-  return {
-    type: "trace" as const,
+  // Reppo's Eval Router (POST /agents/evals) takes one text input. For an AI response it asks
+  // for the user's prompt as well, so the question, the report and what to judge all go in it.
+  const input = [
+    `User prompt: ${cut(project.question, 500)}`,
+    "",
+    "AI response: a research report from Crux, which uses SERV Reasoning to answer the question, stress test the answer and re-evaluate it against fact-checked evidence. The report is given below as JSON: the original thesis, the stress test's challenges, the re-evaluation, the final conclusion with its stated confidence, a balanced sample of facts with the source quotes they were matched to, and the sources.",
+    "",
     payload,
-    criteria: [...CRUX_REVIEW_CRITERIA],
-    context: "Independent review of a Crux research decision using SERV Reasoning V2. Evaluate whether the conclusion follows from cited evidence, considers counter-evidence, justifies confidence, and acknowledges limitations. Quotes were matched to source excerpts, but are not independently fact-verified. This is a compact summary; Crux preserves the original report.",
-    settlementMinutes: 10 as const,
-  };
+    "",
+    `Context: ${REVIEW_CONTEXT}`,
+    "",
+    "Please judge the report on these questions:",
+    ...CRUX_REVIEW_CRITERIA.map((c, i) => `${i + 1}. ${c}`),
+  ].join("\n");
+  return { taskType: "response" as const, input, payload };
 }
+
+const REVIEW_CONTEXT = "Independent review of a Crux research decision. Evaluate whether the conclusion follows from the cited evidence, considers counter-evidence, justifies its confidence and acknowledges its limitations. Quotes were matched to source excerpts but not independently fact-verified. This is a compact summary; Crux keeps the full report.";
 
 /** Owner-only local validation; does not contact Reppo or consume credits. */
 export function inspectReppoPayload(project: ResearchProject) {
@@ -95,9 +105,9 @@ export function inspectReppoPayload(project: ResearchProject) {
   return {
     ready: true,
     payload_bytes: bytes(request.payload),
-    request_bytes: bytes(JSON.stringify(request)),
+    request_bytes: bytes(JSON.stringify({ taskType: request.taskType, input: request.input })),
     max_payload_bytes: MAX_PAYLOAD_BYTES,
-    criteria_count: request.criteria.length,
+    criteria_count: CRUX_REVIEW_CRITERIA.length,
     source_count: project.research?.sources.length ?? 0,
   };
 }

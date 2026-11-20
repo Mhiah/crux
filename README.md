@@ -56,7 +56,7 @@ Ask a hard business question. Crux runs seven steps, and the report fills in liv
 | Re-evaluate | SERV | Re-judges every assumption against the evidence and the challenges | about 9 s |
 | Conclusion | SERV | The best-supported answer, its confidence, what's uncertain and what to check next | about 7 s |
 | What changed | Crux | The first answer next to the final one, and why it moved, assembled from the recorded steps | instant |
-| **Independent review** | **Reppo** | **The report goes to Reppo's evaluators, who judge the reasoning against five criteria and return a verdict and critiques** | **10 min or more** |
+| **Independent review** | **Reppo** | **The report goes to Reppo's evaluators, who judge the reasoning against five criteria and return a verdict and critiques** | **about a minute** |
 | **Improve with the feedback** | **SERV + Tavily** | **One focused search per critique, new facts checked against their sources, and a revised answer that responds to every critique, saved as a new report linked to the original** | **about a minute** |
 
 The research takes about a minute (6 SERV calls and 12 Tavily searches). The review runs separately afterwards, so it never slows down the answer.
@@ -77,7 +77,7 @@ How it works on a report:
 
 1. Click **Independent review**, the step after What changed or the tab after Evidence, tick consent and choose **Request Reppo review**. Anyone can do this, no account or key needed.
 2. Crux sends Reppo a compact trace of the report: the question, the thesis and its assumptions, the challenges, the re-evaluation, the conclusion, a balanced sample of facts with their quotes, and the source list.
-3. After at least 10 minutes, **Check for verdict** fetches the result: accept, revise or reject, with a score, a confidence and a critique for each criterion. It's saved with the report, and the step turns green.
+3. Reppo's evaluators usually answer within a minute or two, and Crux checks for the verdict by itself. The verdict is a score out of 100, accept or reject, a confidence, a suggested route (ship, review or block), a score per dimension, and each evaluator's reasoning. It's saved with the report, and the step turns green. If Reppo can't complete a review it isn't charged, and the review can be requested again.
 
 A verdict is independent feedback on the reasoning, not proof that every fact is correct.
 
@@ -208,7 +208,7 @@ Each SERV step is a separate SERV Reasoning call (OpenAI-compatible chat complet
 | Stress test | SERV | Facts and thesis | Challenges with type, severity, target assumptions and evidence; failure conditions; missing evidence |
 | Re-evaluation | SERV | Facts, thesis, stress test | A verdict and reasoning for every assumption, the revised thesis, every change and what caused it |
 | Conclusion | SERV | The whole record | Final answer, confidence, key supporting and challenging facts, uncertainties, next validation steps |
-| Independent review | Reppo | A compact trace of the whole report (under 18 KB) and the five criteria | An evaluation ID, then a verdict (accept, revise or reject), score, confidence and per-criterion critiques |
+| Independent review | Reppo Eval Router (`POST /api/v1/agents/evals`) | The question, a compact trace of the whole report (under 18 KB) and the five criteria, as one AI response to judge | An evaluation ID, then a score, accept or reject, confidence, route, per-dimension scores and each evaluator's reasoning |
 | Revision plan | SERV | The question, the conclusion and the review's critiques | One focused search per critique |
 | Revision | SERV | All the evidence (original and new), the original reasoning and conclusion, and the critiques | A response to every critique (addressed, partly or not, with the facts behind it), the revised conclusion, and every change from the original |
 
@@ -248,7 +248,7 @@ Progress is tracked in [docs/S2_TASKS.md](docs/S2_TASKS.md).
 
 - **The full loop, live.** On the demo question, Reppo returned revise, 65/100, with three critiques; Crux improved the report from them (27 new facts from 10 new sources, facts against 9 to 16, confidence medium to low) and saved it as a new report linked to the original. On the main site, the connection check reports Reppo and Redis connected.
 - **Live research runs** with SERV and Tavily on the demo question: the case against is found (6 to 9 facts against per run), and research, official and industry sources make up most of the 20 sources.
-- **Unit tests** (`npm test`, 113 tests): quote verification, figures in digits and words, source selection, balanced searches, the full pipeline end to end, the Reppo request, response parsing and owner-only access, and improving a report from its critiques (new facts numbered after the original's, sources not reused, every critique answered, the original left unchanged).
+- **Unit tests** (`npm test`, 118 tests): quote verification, figures in digits and words, source selection, balanced searches, the full pipeline end to end, the Reppo request, response parsing and owner-only access, and improving a report from its critiques (new facts numbered after the original's, sources not reused, every critique answered, the original left unchanged).
 - **In a real browser** (headless Chromium): every view from 320 px phones to desktop, light and dark, PDF downloads, and the Independent review step from every view.
 - **Type check, lint and production build** are clean, and GitHub Actions runs them on every pull request to `main`, without live API calls.
 

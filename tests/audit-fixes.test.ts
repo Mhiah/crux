@@ -95,3 +95,22 @@ describe("the improvement lock outlives the improvement", () => {
     expect(src).toMatch(/acquireReviewLock\(id, maxDuration \+ 30\)/);
   });
 });
+
+describe("a failed Reppo evaluation can be requested again", () => {
+  it("clears the saved review when Reppo reports FAILED", async () => {
+    process.env.REPPO_REVIEW_ENABLED = "1"; process.env.REPPO_API_KEY = "fake-reppo";
+    savePending(60_000);
+    const fetchSpy = vi.fn(async (url: RequestInfo | URL) => {
+      expect(String(url)).toBe("https://eval.reppo.xyz/api/v1/agents/evals/eval-123");
+      return new Response(JSON.stringify({ id: "eval-123", status: "FAILED", result: null, error: "Evaluator timeout" }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+    const { GET } = await import("../src/app/api/research/[id]/review/route");
+    const res = await GET(new Request("https://x.test/api/research/" + ID + "/review"), ctx);
+    const body = await res.json();
+    expect(body.review).toBeNull();
+    expect(body.warning).toMatch(/wasn't charged/);
+    const { loadProject } = await import("../src/lib/store");
+    expect((await loadProject(ID))?.reppo).toBeUndefined();
+  });
+});

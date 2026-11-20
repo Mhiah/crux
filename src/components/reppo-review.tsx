@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ResearchProject } from "@/lib/types";
 import type { ReppoReview } from "@/lib/reppo/types";
 
@@ -29,6 +29,15 @@ export function ReppoReviewPanel({ project, available }: { project: ResearchProj
     } catch (err) { setError(err instanceof Error ? err.message : "Review refresh failed."); }
     finally { setBusy(false); }
   }
+  // Reppo's Eval Router usually answers within a minute or two, so check by itself while waiting.
+  const pending = review?.status === "pending";
+  useEffect(() => {
+    if (!pending) return;
+    let tries = 0;
+    const timer = setInterval(() => { if (++tries > 15) clearInterval(timer); else void refresh(); }, 25_000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending]);
   // Without server storage (e.g. production) a review can't be requested, so show nothing.
   if (project.mode !== "live" || project.status !== "complete" || (!available && !review)) return null;
 
@@ -66,9 +75,10 @@ export function ReppoReviewPanel({ project, available }: { project: ResearchProj
       )}
       {available && (review ? (
         <div className="mt-4 space-y-2 text-sm">
-          <p><strong>Status:</strong> {review.status === "pending" ? "Awaiting review (minimum 10-minute settlement)" : "Settled"}</p>
+          <p><strong>Status:</strong> {review.status === "pending" ? "Awaiting review (usually a minute or two)" : "Settled"}</p>
           {review.decision && <p><strong>Decision:</strong> {review.decision}{review.score !== undefined ? " · score " + review.score + "/100" : ""}{review.confidence ? " · " + review.confidence + " confidence" : ""}</p>}
           {review.route && <p><strong>Suggested action:</strong> {review.route}</p>}
+          {review.rubric && review.rubric.length > 0 && <p><strong>Scores:</strong> {review.rubric.map((d) => `${d.dimension} ${d.score}`).join(" · ")}</p>}
           {review.critiques.map((c, i) => <div key={i} className="border-t border-line pt-2"><strong>{reviewerLabel(c.dimension)}</strong><p className="mt-1 text-muted">{c.critique}</p></div>)}
           {review.status === "settled" && review.critiques.length > 0 && (
             <div className="border-t border-line pt-3">
@@ -89,7 +99,7 @@ export function ReppoReviewPanel({ project, available }: { project: ResearchProj
           {review.status === "pending" && review.checked_at && (
             <p className="text-muted" role="status">
               Last checked {new Date(review.checked_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
-              {review.reppo_status ? `. Reppo says: ${review.reppo_status}` : ""}. No verdict yet; Reppo&apos;s evaluators can take longer than 10 minutes, so check again later.
+              {review.reppo_status ? `. Reppo says: ${review.reppo_status}` : ""}. No verdict yet. Crux checks again by itself every half a minute or so.
             </p>
           )}
           {review.status === "settled" && review.unread_fields && (

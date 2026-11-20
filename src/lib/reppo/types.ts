@@ -15,4 +15,8 @@ export type ReppoReview = {
   reppo_status?: string;
   /** When Reppo says it's finished but the verdict can't be read: the field names it sent. */
   unread_fields?: string[];
+  /** Reppo's score for each dimension it judged, 0-100. */
+  rubric?: { dimension: string; score: number }[];
+  /** Reppo couldn't complete the evaluation (it isn't charged); the reason, when given. */
+  failed?: string;
 };

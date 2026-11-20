@@ -9,14 +9,15 @@ describe("non-billable Reppo connection check", () => {
 
   it("performs a GET with the bearer token and no submission", async () => {
     const transport = (async (url: RequestInfo | URL, options?: RequestInit) => {
-      expect(url).toBe("https://eval.reppo.xyz/api/v1/agents/eval-requests/pending");
+      expect(url).toBe("https://eval.reppo.xyz/api/v1/agents/evals/crux-connection-check");
       expect(options?.method).toBe("GET");
       expect(options?.body).toBeUndefined();
       expect((options?.headers as Record<string, string>).Authorization).toBe("Bearer sample");
-      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      // The made-up evaluation doesn't exist: a 404 means the key itself was accepted.
+      return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
     }) as typeof fetch;
     await expect(checkReppoConnection("sample", transport)).resolves.toEqual({
-      state: "connected", http_status: 200,
+      state: "connected", http_status: 404,
     });
   });
 

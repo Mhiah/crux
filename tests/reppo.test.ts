@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildReppoPayload, inspectReppoPayload } from "../src/lib/reppo/payload";
+import { CRUX_REVIEW_CRITERIA, buildReppoPayload, inspectReppoPayload } from "../src/lib/reppo/payload";
 import { normalizeReppoResponse, submitReppo } from "../src/lib/reppo/client";
 import type { ResearchProject } from "../src/lib/types";
 import type { ReppoReview } from "../src/lib/reppo/types";
@@ -14,15 +14,17 @@ async function fixture(): Promise<ResearchProject> {
   return { ...result, mode: "live" };
 }
 describe("S2 independent evaluation", () => {
-  it("submits a compact evidence-linked SERV trace", async () => {
+  it("submits a compact evidence-linked SERV trace as an AI response with its prompt", async () => {
     const data = buildReppoPayload(await fixture());
-    expect(data.type).toBe("trace");
-    expect(data.settlementMinutes).toBe(10);
-    expect(data.criteria).toHaveLength(5);
-    expect(data.criteria.every((criterion) => typeof criterion === "string" && criterion.length > 15)).toBe(true);
+    expect(data.taskType).toBe("response");
+    expect(data.input).toMatch(/^User prompt: Should we launch AI bookkeeping/);
+    expect(data.input).toMatch(/AI response:/);
+    for (const criterion of CRUX_REVIEW_CRITERIA) expect(data.input).toContain(criterion);
     expect(inspectReppoPayload(await fixture()).criteria_count).toBe(5);
     expect(new TextEncoder().encode(data.payload).length).toBeLessThanOrEqual(18_000);
-    expect(inspectReppoPayload(await fixture()).request_bytes).toBeLessThan(20_000);
+    // The Eval Router's input limit is 50 KB.
+    expect(new TextEncoder().encode(data.input).length).toBeLessThan(50_000);
+    expect(inspectReppoPayload(await fixture()).request_bytes).toBeLessThan(25_000);
     const trace = JSON.parse(data.payload);
     expect(trace.audit).toHaveLength(6);
     expect(trace.claims[0].quotes.length).toBeGreaterThan(0);
@@ -32,19 +34,19 @@ describe("S2 independent evaluation", () => {
     expect(() => buildReppoPayload({ ...project, mode: "mock" })).toThrow();
     expect(() => buildReppoPayload({ ...project, status: "failed" })).toThrow();
   });
-  it("sends bearer authorization and parses evaluation ID", async () => {
+  it("posts { taskType, input } to the Eval Router with bearer auth and reads the new id", async () => {
     const project = await fixture();
-    const transport = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    const transport = (async (url: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(url)).toBe("https://eval.reppo.xyz/api/v1/agents/evals");
       expect(init?.method).toBe("POST");
       expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer test-key");
       const submitted = JSON.parse(String(init?.body));
-      expect(submitted.type).toBe("trace");
-      expect(submitted.criteria).toHaveLength(5);
-      expect(submitted.criteria[0]).toMatch(/cited source quotations/);
-      expect(submitted.payload).toBeTypeOf("string");
-      return new Response(JSON.stringify({ evalId: "eval_1234" }), { status: 200 });
+      expect(Object.keys(submitted).sort()).toEqual(["input", "taskType"]);
+      expect(submitted.taskType).toBe("response");
+      expect(submitted.input).toMatch(/cited source quotations/);
+      return new Response(JSON.stringify({ id: "ev_abc123", status: "QUEUED", score: null, result: null }), { status: 201 });
     }) as typeof fetch;
-    await expect(submitReppo(project, "test-key", transport)).resolves.toBe("eval_1234");
+    await expect(submitReppo(project, "test-key", transport)).resolves.toBe("ev_abc123");
   });
   it("surfaces a short Reppo HTTP 400 validation message", async () => {
     const project = await fixture();
@@ -110,5 +112,48 @@ describe("reviewer labels", () => {
     const { reviewerLabel } = await import("../src/components/reppo-review");
     expect(reviewerLabel("Criterion 3")).toBe("Reviewer 3");
     expect(reviewerLabel("Evidence")).toBe("Evidence");
+  });
+});
+
+describe("Reppo Eval Router results (November 2026 API)", () => {
+  const pending: ReppoReview = { eval_id: "ev_abc123", submitted_at: "2026-11-20T00:00:00Z", status: "pending", critiques: [] };
+  it("keeps waiting while QUEUED or PROCESSING", () => {
+    for (const status of ["QUEUED", "PROCESSING"]) {
+      const r = normalizeReppoResponse({ id: "ev_abc123", status, score: null, route: null, result: null, trace: null, error: null }, pending);
+      expect(r).toMatchObject({ status: "pending", reppo_status: status });
+      expect(r.failed).toBeUndefined();
+    }
+  });
+  it("reads a COMPLETED verdict: score, decision, confidence, route, reason, rubric and each evaluator's reasoning", () => {
+    const r = normalizeReppoResponse({
+      id: "ev_abc123", status: "COMPLETED", score: 64, route: "review",
+      result: {
+        score: 64, decision: "reject", confidence: "medium", route: "review",
+        reason: "The conclusion leans on pilot studies without control groups.",
+        rubric_scores: { accuracy: 70, evidence_quality: 55 },
+        consensus: { method: "median" }, gates: [], explain: { confidence_checks: [], route_reasons: ["score below threshold"] },
+      },
+      trace: { evaluators: [
+        { name: "judge-a", score: 60, reasoning: "Several figures come from vendor surveys." },
+        { name: "judge-b", score: 68, reasoning: "Counter-evidence on burnout is handled well." },
+      ] },
+      error: null,
+    }, pending);
+    expect(r).toMatchObject({ status: "settled", decision: "reject", score: 64, confidence: "medium", route: "review" });
+    expect(r.rubric).toEqual([{ dimension: "accuracy", score: 70 }, { dimension: "evidence quality", score: 55 }]);
+    expect(r.critiques.map((c) => c.dimension)).toEqual(["Overall", "Reviewer 1", "Reviewer 2"]);
+    expect(r.critiques[0].critique).toMatch(/pilot studies/);
+    expect(r.critiques[1]).toMatchObject({ critique: "Several figures come from vendor surveys.", score: 60 });
+    expect(r.unread_fields).toBeUndefined();
+  });
+  it("still reads the overall reason when the trace has no reasoning", () => {
+    const r = normalizeReppoResponse({ status: "COMPLETED", result: { score: 88, decision: "accept", confidence: "high", route: "ship", reason: "Well sourced." }, trace: {} }, pending);
+    expect(r).toMatchObject({ status: "settled", decision: "accept", route: "ship" });
+    expect(r.critiques).toEqual([{ dimension: "Overall", critique: "Well sourced." }]);
+  });
+  it("marks a FAILED evaluation as failed, not settled, so it can be requested again", () => {
+    const r = normalizeReppoResponse({ status: "FAILED", result: null, error: "Evaluator timeout" }, pending);
+    expect(r.status).toBe("pending");
+    expect(r.failed).toBe("Evaluator timeout");
   });
 });

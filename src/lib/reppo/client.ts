@@ -2,7 +2,9 @@ import type { ResearchProject } from "../types";
 import { buildReppoPayload } from "./payload";
 import type { ReppoDecision, ReppoReview } from "./types";
 
-const BASE = "https://eval.reppo.xyz/api/v1/agents/eval-requests";
+// Reppo's Eval Router. It replaced /agents/eval-requests (now 404) in November 2026:
+// https://eval.reppo.xyz/agents.md
+const BASE = "https://eval.reppo.xyz/api/v1/agents/evals";
 type Fetcher = typeof fetch;
 const obj = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -44,9 +46,10 @@ async function send(path: string, key: string, init: RequestInit, transport: Fet
 }
 
 export async function submitReppo(project: ResearchProject, key: string, transport: Fetcher = fetch): Promise<string> {
-  const result = await send("/submit", key, {
+  const { taskType, input } = buildReppoPayload(project);
+  const result = await send("", key, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(buildReppoPayload(project)),
+    body: JSON.stringify({ taskType, input }),
   }, transport);
   const id = str(result.evalId) ?? str(result.eval_id) ?? str(result.id)
     ?? str(obj(result.data).evalId) ?? str(obj(result.evalRequest).id);
@@ -56,6 +59,32 @@ export async function submitReppo(project: ResearchProject, key: string, transpo
 
 // Reppo's settled replies have used different field names; read every likely one.
 const SETTLED_WORDS = /^(settled|complete|completed|done|finished|finalized|finalised|resolved|closed)$/i;
+const FAILED_WORDS = /^(failed|error|errored|cancelled|canceled)$/i;
+const REASONING_KEYS = ["critique", "reasoning", "rationale", "reason", "feedback", "explanation", "justification", "comment", "summary", "text"];
+const cap = (t: string) => (t.length > 1500 ? t.slice(0, 1497) + "…" : t);
+
+/**
+ * Each evaluator's written reasoning, from the Eval Router's \`trace\`. Its exact shape isn't
+ * documented, so look (a few levels deep) for a list of objects, or an object of objects, that
+ * carry reasoning text. Evaluators are labelled Reviewer 1, 2, 3 like the earlier API's critiques.
+ */
+function evaluatorCritiques(trace: unknown): { dimension: string; critique: string; score?: number }[] {
+  const fromItems = (items: unknown[]) => items.map(obj)
+    .map((v) => ({ critique: text(v, REASONING_KEYS), score: num(v.score) ?? num(v.overall) }))
+    .filter((c): c is { critique: string; score: number | undefined } => Boolean(c.critique));
+  const queue: { value: unknown; depth: number }[] = [{ value: trace, depth: 0 }];
+  while (queue.length) {
+    const { value, depth } = queue.shift()!;
+    if (depth > 3 || value === null || typeof value !== "object") continue;
+    const items = Array.isArray(value) ? value : Object.values(value);
+    const found = fromItems(items);
+    if (found.length >= 1 && items.every((it) => it !== null && typeof it === "object")) {
+      return found.slice(0, 5).map((c, i) => ({ dimension: "Reviewer " + (i + 1), critique: cap(c.critique), ...(c.score !== undefined ? { score: c.score } : {}) }));
+    }
+    for (const it of items) queue.push({ value: it, depth: depth + 1 });
+  }
+  return [];
+}
 const DECISIONS: Record<string, ReppoDecision> = {
   accept: "accept", accepted: "accept", approve: "accept", approved: "accept", pass: "accept", passed: "accept",
   revise: "revise", revision: "revise", needs_revision: "revise", "needs revision": "revise", revise_and_resubmit: "revise",
@@ -92,12 +121,22 @@ export function normalizeReppoResponse(body: Record<string, unknown>, previous: 
     critique: text(v, ["critique", "rationale", "feedback", "comment", "reasoning", "explanation", "summary", "text"]) ?? "No written critique returned.",
     ...(num(v.score) !== undefined ? { score: num(v.score) } : {}),
   })).filter((c) => c.critique !== "No written critique returned." || c.score !== undefined);
-  const mainCritique = text(verdict, ["critique", "rationale", "feedback", "summary", "reasoning", "explanation"]) ?? text(data, ["critique", "rationale", "feedback", "summary"]);
-  if (!critiques.length && mainCritique) critiques.push({ dimension: "Overall", critique: mainCritique });
+  // The Eval Router puts each evaluator's reasoning in \`trace\`, and one overall \`reason\` in the result.
+  if (!critiques.length) critiques.push(...evaluatorCritiques(data.trace));
+  const mainCritique = text(verdict, ["critique", "rationale", "feedback", "summary", "reasoning", "explanation", "reason"]) ?? text(data, ["critique", "rationale", "feedback", "summary"]);
+  if (mainCritique && !critiques.some((c) => c.critique === mainCritique)) {
+    critiques.unshift({ dimension: "Overall", critique: cap(mainCritique) });
+  }
+  const rubric = Object.entries(obj(verdict.rubric_scores))
+    .map(([dimension, score]) => ({ dimension: dimension.replace(/_/g, " "), score: num(score) }))
+    .filter((d): d is { dimension: string; score: number } => d.score !== undefined)
+    .slice(0, 10);
 
   // Reppo saying it has finished is enough to stop waiting, even if the verdict's shape is new.
-  const settled = Boolean(decision) || (reppoStatus !== undefined && SETTLED_WORDS.test(reppoStatus));
+  const failed = !decision && reppoStatus !== undefined && FAILED_WORDS.test(reppoStatus);
+  const settled = !failed && (Boolean(decision) || (reppoStatus !== undefined && SETTLED_WORDS.test(reppoStatus)));
   const unread = settled && !decision && !critiques.length;
+  const route = str(action.route) ?? str(verdict.route) ?? str(data.route);
   return {
     ...previous,
     checked_at: new Date().toISOString(),
@@ -105,7 +144,9 @@ export function normalizeReppoResponse(body: Record<string, unknown>, previous: 
     ...(decision ? { decision } : {}),
     ...(score !== undefined ? { score } : {}),
     ...(confidence ? { confidence } : {}),
-    ...(str(action.route) ? { route: str(action.route) } : {}),
+    ...(route ? { route } : {}),
+    ...(rubric.length ? { rubric } : {}),
+    ...(failed ? { failed: (text(obj(data.error), ["message"]) ?? str(data.error) ?? text(result, ["reason"]) ?? "Reppo couldn't complete the evaluation.").slice(0, 300) } : {}),
     critiques: critiques.length ? critiques : previous.critiques,
     ...(num(data.peerAssessmentCount) !== undefined ? { peer_assessment_count: num(data.peerAssessmentCount) } : {}),
     ...(reppoStatus ? { reppo_status: reppoStatus } : {}),

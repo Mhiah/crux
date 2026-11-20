@@ -84,6 +84,13 @@ export async function GET(req: Request, ctx: RouteContext<"/api/research/[id]/re
   if (Date.now() - last < REFRESH_INTERVAL_MS) return reply({ review: project.reppo });
   try {
     const updated = await getReppoReview(project.reppo, process.env.REPPO_API_KEY!);
+    if (updated.failed) {
+      // Reppo doesn't charge for a failed evaluation; clear it so the review can be requested again.
+      console.error("Reppo evaluation failed:", updated.failed);
+      delete project.reppo;
+      await saveProject(project);
+      return reply({ review: null, warning: "Reppo couldn't complete this review, and it wasn't charged. You can request it again." });
+    }
     project.reppo = updated;
     await saveProject(project);
     return reply({ review: updated });

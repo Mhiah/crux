@@ -11,13 +11,14 @@ export async function checkReppoConnection(
   if (!apiKey?.trim()) return { state: "missing" };
 
   try {
-    const response = await transport("https://eval.reppo.xyz/api/v1/agents/eval-requests/pending", {
+    // Reading an evaluation that doesn't exist: 404 means the key was accepted, 401 that it wasn't.
+    const response = await transport("https://eval.reppo.xyz/api/v1/agents/evals/crux-connection-check", {
       method: "GET",
       headers: { Authorization: "Bearer " + apiKey.trim(), Accept: "application/json" },
       signal: AbortSignal.timeout(15000),
       cache: "no-store",
     });
-    if (response.ok) return { state: "connected", http_status: response.status };
+    if (response.ok || response.status === 404) return { state: "connected", http_status: response.status };
     return {
       state: response.status === 401 || response.status === 403 ? "unauthorized" : "error",
       http_status: response.status,
