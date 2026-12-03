@@ -16,9 +16,9 @@ Built on [SERV Reasoning](https://docs.openserv.ai/serv-reasoning/why) (OpenServ
 
 ## What's new: Crux runs on Graph Sharding
 
-Crux used to be one long chain of model calls: every step, even the ones that only sort a list or check a quote, went through a model. With OpenServ's **Graph Sharding**, the same work runs as four graphs of small, typed steps. Each graph is called like a model, with its `gr_` id as the model name, and every run is recorded step by step in the SERV console.
+Crux used to be one long chain of model calls: every step, even the ones that only sort a list or check a quote, went through a model. With OpenServ's **Graph Sharding**, the same work runs as four graphs of small, typed steps: **19 scripts, 15 agents and 9 decisions**. Each graph is called like a model, with its `gr_` id as the model name, and every run is recorded step by step in the SERV console.
 
-The rule for the split: **code wherever the answer can be computed, a decision only where a branch needs judgement, and an agent only where text has to be written, on the cheapest model that does the job well.**
+The rule for the split: **code wherever the answer can be computed, a decision wherever a choice needs judgement, and an agent only where text has to be written, on the cheapest model that does it well.**
 
 ```mermaid
 flowchart LR
@@ -29,41 +29,45 @@ flowchart LR
   P --> T["Crux code: 12 Tavily searches,<br/>pick 20 sources"]
   T --> E
   subgraph E["crux-evidence"]
-    E1[Script: format sources] --> E2[Agent: extract facts + quotes<br/>GPT-6-Luna] --> E3[Script: fact check every quote] --> E4{Decision: is the<br/>evidence balanced?}
+    E1[Script: format sources] --> E2[Agent: extract facts + quotes<br/>GPT-6-Luna] --> E3[Script: fact-check every quote] --> E4{Decision: balanced, one-sided,<br/>off target or empty?}
   end
   E --> R
   subgraph R["crux-reason"]
-    R1[Agent: thesis] --> R2[Script: check IDs] --> R3[Agent: stress test] --> R4[Script: check IDs] --> R5[Agent: re-evaluate] --> R6[Script: check IDs] --> R7{Decision: stands, qualified,<br/>overturned or insufficient?} --> R8[Agent: one of 4<br/>conclusion writers] --> R9[Script: what changed]
+    R1[Agent: candidate theses] --> R2{Decision: pick the<br/>best-supported} --> R3[Agent: write thesis] --> R4[Script: check IDs] --> R5[Agent: stress test] --> R6[Script: check IDs] --> R7[Agent: analyse] --> R8{Decisions: judge each<br/>assumption, then the thesis} --> R9[Agent: write re-evaluation] --> R10[Script: check IDs] --> R11{Decision: stands, qualified,<br/>overturned or insufficient?} --> R12[Agent: 1 of 4<br/>conclusion writers] --> R13[Script: what changed]
   end
   R --> Report
   Report -->|Reppo critiques| P
-  P -->|follow-up searches| T2["Crux code: one search<br/>per critique"] --> E
   E -->|new facts| V
   subgraph V["crux-revise"]
-    V1[Script: format the record] --> V2[Agent: answer every critique,<br/>revise the conclusion] --> V3{Decision: did confidence<br/>rise without new facts?} --> V5[Script: measure what improved]
-    V3 -->|yes| V4[Agent: temper confidence] --> V5
+    V1[Script: format the record] --> V2[Agent: analyse] --> V3{Decision loop: judge<br/>each critique} --> V4{Decision: revised confidence} --> V5[Agent: revise] --> V6[Script: did confidence rise?] -->|rose| V7{Decision: do new facts<br/>carry it?} -->|no| V8[Agent: temper confidence] --> V9[Script: measure what improved]
+    V6 -->|same or lower| V9
+    V7 -->|yes| V9
   end
 ```
 
 | Graph | What it does | Steps |
 | --- | --- | --- |
 | **crux-plan** | Plans the searches for a new question, or one search per critique after a Reppo review | 3 scripts, 2 agents (GPT-6-Luna) |
-| **crux-evidence** | Extracts facts with their exact quotes, fact-checks every quote and figure in code, and judges whether the evidence is balanced, one-sided, off target or empty | 6 scripts, 1 agent (GPT-6-Luna), 1 decision (Jev) |
-| **crux-reason** | Thesis, stress test, re-evaluation and conclusion, with a script after each agent that numbers the records and removes citations to records that don't exist; a decision picks how the conclusion must be written | Agents on GPT-6.2 Sol, scripts, 1 decision (Jev) |
-| **crux-revise** | The Reppo loop: answers every critique, revises the conclusion, catches a confidence rise the new facts don't carry, and measures what improved | Agents on GPT-6.2 Sol, scripts, 1 decision (Jev) |
+| **crux-evidence** | Extracts facts with their exact quotes, fact-checks every quote and figure in code, and judges whether the evidence is balanced, one-sided, off target or empty | 6 scripts, 1 agent (GPT-6-Luna), 1 decision |
+| **crux-reason** | Picks a starting thesis from candidates, stress-tests it, judges every assumption and then the thesis, and routes to one of four conclusion writers; a script after each agent numbers the records and removes citations to records that don't exist | 7 scripts, 9 agents (GPT-6.2 Sol), 4 decisions |
+| **crux-revise** | The Reppo loop: judges every critique in turn, sets the revised confidence, writes the revision, checks a confidence rise against the new facts, and measures what improved | 4 scripts, 3 agents (GPT-6.2 Sol), 4 decisions |
+
+Decisions run on Jev, SERV's decision model, and answer only with fixed choices, so a judgement is never buried in free text.
 
 **Why this split.**
 
-- **Code wherever possible.** Ordering the searches, formatting the evidence, checking that every quote really is in its source, flagging figures a quote doesn't contain, numbering records, removing dead citations, assembling What changed and counting what improved are all script steps. They cost nothing and give the same answer every time. The console generated tests for each script, and they pass.
-- **Decisions where a branch needs judgement.** Is the evidence balanced or one-sided? Did the thesis stand, need conditions, get overturned, or is the evidence too thin to say? Did a revision raise its confidence without new facts to carry it? Each one routes the run to a different next step.
-- **The right model for each agent.** Planning searches and extracting quoted facts are reading and copying tasks, so they run on GPT-6-Luna ($0.13 per million input tokens). Forming the thesis, attacking it, judging it and writing the conclusion are the hard reasoning, so they run on GPT-6.2 Sol.
-- **Two graphs work as one.** The Reppo loop reuses crux-plan (its follow-up branch) and crux-evidence, then hands over to crux-revise.
+- **Code wherever possible.** Choosing the branch for a follow-up, ordering the searches, formatting the evidence, checking that every quote really is in its source, flagging figures a quote doesn't contain, numbering records, removing dead citations, assembling What changed and counting what improved are all script steps. They cost nothing and give the same answer every time. The console generated tests for the scripts.
+- **Decisions where a choice needs judgement.** Which candidate thesis does the evidence support best? Is each assumption supported, weakened, contradicted or unresolved? Did the thesis stand, need conditions, get overturned, or is the evidence too thin? Is each critique addressed? Did a revision raise its confidence without new facts to carry it?
+- **Agents only to write, on the right model.** Planning searches and copying quoted facts out of sources run on GPT-6-Luna ($0.13 per million input tokens). Writing the thesis, attacking it and writing the conclusion run on GPT-6.2 Sol.
+- **Graphs combined.** The Reppo loop reuses crux-plan (its follow-up branch) and crux-evidence, then hands over to crux-revise.
 
 **The web searches stay in Crux's code.** Script steps run in a sandbox with no network, so Crux runs the Tavily searches and picks the sources between crux-plan and crux-evidence.
 
 **Crux still checks the graphs.** After crux-evidence, Crux checks every quote again with its own code, and after crux-reason and crux-revise it checks every cited ID again and recounts the improvement metrics. A faulty step can't put a made-up quote, a dead citation or a wrong count in a report.
 
 **Every report says where it ran.** The technical log under a report names the graph behind each step, with its run ID, so the run can be opened in the console's Runs panel.
+
+**Tested in the console.** On the sample sources, crux-plan took 3 steps and 2.8 s ($0.0003), crux-evidence took 5 steps and 8.1 s ($0.002) with all 21 quotes found in their sources, crux-reason took 16 steps and 1 min 42 s ($0.15), and crux-revise, given that report and three critiques, took 13 steps and 39 s ($0.06): it marked two critiques partly addressed and one not addressed, kept confidence at low, and its improvement counts matched Crux's own. The first crux-reason run failed at a script that expected the stress test as JSON text but got prose. The fix was to give every agent whose output a script reads a strict structured schema, so the hand-over can't drift.
 
 To use the graphs, set the four `gr_` ids (see [Run it locally](#run-it-locally)). Without them, Crux makes direct SERV calls as before. The prompts the graphs were generated from, and their input and output schemas, are in [docs/graphs](docs/graphs).
 
