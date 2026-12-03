@@ -1,0 +1,50 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "new_question",
+        "follow_up"
+      ]
+    },
+    "queries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "primary_pass": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "text",
+          "primary_pass"
+        ]
+      }
+    },
+    "query_for_critique": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "mode",
+    "queries",
+    "query_for_critique",
+    "warnings"
+  ]
+}

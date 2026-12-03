@@ -1,0 +1,290 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "responses": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "dimension": {
+            "type": "string"
+          },
+          "critique": {
+            "type": "string"
+          },
+          "research_query": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "addressed",
+              "partly_addressed",
+              "not_addressed"
+            ]
+          },
+          "response": {
+            "type": "string"
+          },
+          "claim_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "dimension",
+          "critique",
+          "research_query",
+          "status",
+          "response",
+          "claim_ids"
+        ]
+      }
+    },
+    "conclusion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "final_statement": {
+          "type": "string"
+        },
+        "confidence": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "confidence_rationale": {
+          "type": "string"
+        },
+        "key_supporting_claim_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "key_challenging_claim_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "uncertainties": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "next_validation_steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "step": {
+                "type": "string"
+              },
+              "resolves": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "step",
+              "resolves"
+            ]
+          }
+        }
+      },
+      "required": [
+        "final_statement",
+        "confidence",
+        "confidence_rationale",
+        "key_supporting_claim_ids",
+        "key_challenging_claim_ids",
+        "uncertainties",
+        "next_validation_steps"
+      ]
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "claim_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "reason",
+          "claim_ids"
+        ]
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "facts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "before": {
+              "type": "integer"
+            },
+            "after": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "before",
+            "after"
+          ]
+        },
+        "facts_against": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "before": {
+              "type": "integer"
+            },
+            "after": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "before",
+            "after"
+          ]
+        },
+        "flagged_figures": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "before": {
+              "type": "integer"
+            },
+            "after": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "before",
+            "after"
+          ]
+        },
+        "strong_sources": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "before": {
+              "type": "integer"
+            },
+            "after": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "before",
+            "after"
+          ]
+        },
+        "confidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "before": {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ]
+            },
+            "after": {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ]
+            }
+          },
+          "required": [
+            "before",
+            "after"
+          ]
+        },
+        "critiques": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "total": {
+              "type": "integer"
+            },
+            "addressed": {
+              "type": "integer"
+            },
+            "partly": {
+              "type": "integer"
+            },
+            "not_addressed": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "total",
+            "addressed",
+            "partly",
+            "not_addressed"
+          ]
+        }
+      },
+      "required": [
+        "facts",
+        "facts_against",
+        "flagged_figures",
+        "strong_sources",
+        "confidence",
+        "critiques"
+      ]
+    },
+    "confidence_tempered": {
+      "type": "boolean"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "responses",
+    "conclusion",
+    "changes",
+    "metrics",
+    "confidence_tempered",
+    "warnings"
+  ]
+}

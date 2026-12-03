@@ -1,0 +1,93 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "question": {
+      "type": "string"
+    },
+    "focus": {
+      "type": "string"
+    },
+    "today": {
+      "type": "string"
+    },
+    "first_claim_number": {
+      "type": "integer"
+    },
+    "follow_up": {
+      "type": "boolean"
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "publisher": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "published_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "excerpt": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "research",
+              "government",
+              "industry_report",
+              "news",
+              "reference",
+              "company_or_blog",
+              "social"
+            ]
+          },
+          "kind_from_address": {
+            "type": "boolean"
+          },
+          "flags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "title",
+          "publisher",
+          "published_date",
+          "excerpt",
+          "kind",
+          "kind_from_address",
+          "flags"
+        ]
+      }
+    }
+  },
+  "required": [
+    "question",
+    "today",
+    "first_claim_number",
+    "follow_up",
+    "sources"
+  ]
+}
