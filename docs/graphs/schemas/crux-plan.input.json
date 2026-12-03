@@ -6,10 +6,16 @@
       "type": "string"
     },
     "conclusion": {
-      "type": "string"
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "critiques": {
-      "type": "array",
+      "type": [
+        "array",
+        "null"
+      ],
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -29,6 +35,8 @@
     }
   },
   "required": [
-    "question"
+    "question",
+    "conclusion",
+    "critiques"
   ]
 }

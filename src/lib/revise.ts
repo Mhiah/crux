@@ -12,6 +12,9 @@ import { REVISION_PLAN_SCHEMA, REVISION_SCHEMA } from "./reasoning/schemas";
 import { collectResearch } from "./research/collect";
 import type { SearchProvider } from "./research/search";
 import { sourceRank } from "./research/sources";
+import type { GraphRunner } from "./graphs/client";
+import { factsInput, keepKnownIds } from "./graphs/reason";
+import { collectOnGraphs, planOnGraphs, runInfo, type GraphRunInfo } from "./graphs/research";
 import type { Conclusion, CritiqueResponse, Research, ResearchProject, Revision, RevisionMetrics } from "./types";
 
 /**
@@ -78,10 +81,11 @@ export function measure(before: Research, after: Research, beforeConfidence: Con
 
 export async function reviseWithFeedback(
   original: ResearchProject,
-  deps: { reasoning: ReasoningProvider; search: SearchProvider },
+  deps: { reasoning: ReasoningProvider; search: SearchProvider; graphs?: GraphRunner },
 ): Promise<ResearchProject> {
   const blocker = revisionBlocker(original);
   if (blocker) throw new Error(blocker);
+  if (deps.graphs) return reviseOnGraphs(original, deps.graphs, deps.search);
   const research = original.research!;
   const conclusion = original.conclusion!;
   const review = original.reppo!;
@@ -207,3 +211,135 @@ export async function reviseWithFeedback(
     error: null,
   };
 }
+
+type ReviseOutput = {
+  responses: CritiqueResponse[];
+  conclusion: Conclusion;
+  changes: Revision["changes"];
+  metrics: RevisionMetrics;
+  confidence_tempered: boolean;
+  warnings: string[];
+};
+
+/**
+ * The same learning loop on Graph Sharding: crux-plan plans one search per critique, Crux runs
+ * the searches, crux-evidence fact-checks the new facts, and crux-revise answers the critiques,
+ * revises the conclusion (a decision step catches a confidence rise the facts don't carry) and
+ * measures what improved in a script step. Crux recounts the metrics itself before saving.
+ */
+async function reviseOnGraphs(original: ResearchProject, graphs: GraphRunner, search: SearchProvider): Promise<ResearchProject> {
+  const research = original.research!;
+  const conclusion = original.conclusion!;
+  const review = original.reppo!;
+  const critiques: Critique[] = review.critiques
+    .slice(0, MAX_CRITIQUES)
+    .map((c) => ({ dimension: c.dimension.replace(/^Criterion (\d+)$/, "Reviewer $1"), critique: c.critique }));
+  const warnings: string[] = [];
+  const runs: GraphRunInfo[] = [];
+  const { question } = original;
+
+  // 1. One focused search per critique, planned on crux-plan's follow-up branch.
+  const plan = await planOnGraphs(graphs, question, { conclusion: formatConclusion(conclusion), critiques });
+  runs.push(runInfo(plan));
+  warnings.push(...plan.output.warnings);
+  const queryFor = critiques.map((_, i) => plan.output.query_for_critique[i]?.trim() ?? "");
+
+  // 2. Crux searches; crux-evidence fact-checks the new facts.
+  const found = await collectOnGraphs(question, graphs, search, {
+    queries: queryFor.filter(Boolean),
+    excludeUrls: new Set(research.sources.map((s) => s.url)),
+    firstSourceNumber: nextNumber(research.sources.map((s) => s.id)),
+    firstClaimNumber: nextNumber(research.claims.map((c) => c.id)),
+    maxSources: MAX_NEW_SOURCES,
+    focus: `This is follow-up research on an independent review's critiques of an existing report:\n${formatCritiques(critiques)}\nExtract the facts that bear on these critiques.`,
+    allowEmpty: true,
+    preferStrong: true,
+    followUp: true,
+  });
+  runs.push(...found.runs);
+  warnings.push(...found.warnings);
+  const merged: Research = {
+    queries: [...research.queries, ...found.research.queries],
+    sources: [...research.sources, ...found.research.sources],
+    claims: [...research.claims, ...found.research.claims],
+    fact_check: {
+      extracted: research.fact_check.extracted + found.research.fact_check.extracted,
+      dropped: research.fact_check.dropped + found.research.fact_check.dropped,
+      merged: (research.fact_check.merged ?? 0) + (found.research.fact_check.merged ?? 0),
+      flagged: research.fact_check.flagged + found.research.fact_check.flagged,
+    },
+  };
+
+  // 3. crux-revise answers every critique and revises the conclusion.
+  const revised = await graphs.run<ReviseOutput>("crux-revise", {
+    question,
+    ...factsInput(merged),
+    new_claim_ids: found.research.claims.map((c) => c.id),
+    thesis: original.thesis,
+    stress_test: original.stress_test,
+    reevaluation: original.reevaluation,
+    conclusion,
+    critiques: critiques.map((c, i) => ({ ...c, research_query: queryFor[i] })),
+  });
+  runs.push(runInfo(revised));
+  const out = revised.output;
+  warnings.push(...out.warnings);
+  if (out.confidence_tempered) warnings.push("The revision raised its confidence without new facts to carry it; the graph set it back.");
+  const claimIds = new Set(merged.claims.map((c) => c.id));
+  const known = (ids: string[], where: string) => keepKnownIds(ids, claimIds, where, warnings);
+
+  const responses: CritiqueResponse[] = critiques.map((c, i) => {
+    const r = out.responses[i];
+    if (!r) warnings.push(`The revision did not answer critique R${i + 1}; marked not addressed.`);
+    return {
+      dimension: c.dimension,
+      critique: c.critique,
+      research_query: queryFor[i],
+      status: r?.status ?? "not_addressed",
+      response: r?.response ?? "Not answered by the revision.",
+      claim_ids: r ? known(r.claim_ids, `Response to R${i + 1}`) : [],
+    };
+  });
+  const newConclusion: Conclusion = {
+    ...out.conclusion,
+    key_supporting_claim_ids: known(out.conclusion.key_supporting_claim_ids, "Revised conclusion"),
+    key_challenging_claim_ids: known(out.conclusion.key_challenging_claim_ids, "Revised conclusion"),
+  };
+  // Counted again in Crux's own code: the saved numbers never rest on a generated script alone.
+  const metrics = measure(research, merged, conclusion.confidence, newConclusion.confidence, responses);
+  if (JSON.stringify(metrics) !== JSON.stringify(out.metrics)) warnings.push("The graph's improvement counts differed from Crux's; Crux's counts are shown.");
+
+  const created_at = new Date().toISOString();
+  const revision: Revision = {
+    of: original.id,
+    created_at,
+    review: { eval_id: review.eval_id, decision: review.decision, score: review.score },
+    responses,
+    changes: out.changes.map((c, i) => ({ ...c, claim_ids: known(c.claim_ids, `Change ${i + 1}`) })),
+    new_claim_ids: found.research.claims.map((c) => c.id),
+    new_source_ids: found.research.sources.map((s) => s.id),
+    metrics,
+    original_conclusion: { final_statement: conclusion.final_statement, confidence: conclusion.confidence },
+    warnings,
+    graph_runs: runs,
+  };
+
+  return {
+    id: randomUUID(),
+    question,
+    status: "complete",
+    created_at,
+    mode: "live",
+    engine: "graphs",
+    research: merged,
+    thesis: original.thesis,
+    stress_test: original.stress_test,
+    reevaluation: original.reevaluation,
+    conclusion: newConclusion,
+    what_changed: original.what_changed,
+    revision,
+    audit: original.audit,
+    error: null,
+  };
+}
+

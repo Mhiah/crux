@@ -1,4 +1,7 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- graph stubs answer loosely */
 import { describe, expect, it } from "vitest";
+import type { GraphRun, GraphRunner } from "../src/lib/graphs/client";
+import type { GraphName } from "../src/lib/graphs/schemas";
 import { MockReasoning, MockSearch } from "../src/lib/mock/providers";
 import { runResearch } from "../src/lib/pipeline";
 import type { ReasoningProvider, ReasonRequest } from "../src/lib/reasoning/provider";
@@ -130,5 +133,64 @@ describe("follow-up source quality", () => {
     const revised = await reviseWithFeedback(original, { reasoning: reviser(), search: searchWith([blog, study]) });
     const added = revised.research!.sources.filter((s) => revised.revision!.new_source_ids.includes(s.id));
     expect(added.map((s) => s.kind)).toEqual(["research"]);
+  });
+});
+
+describe("improving a report on Graph Sharding", () => {
+  /** The three graphs a revision uses, answering as their scripts would. */
+  function graphStub(reviseOut: (input: any) => any) {
+    const calls: { graph: GraphName; input: any }[] = [];
+    const runner: GraphRunner = {
+      async run<T>(graph: GraphName, input: any): Promise<GraphRun<T>> {
+        calls.push({ graph, input });
+        let output: any;
+        if (graph === "crux-plan") {
+          output = { mode: "follow_up", queries: [{ text: "micro business software willingness to pay survey 2026", primary_pass: true }], query_for_critique: ["micro business software willingness to pay survey 2026", ""], warnings: ["No follow-up search was planned for critique R2 (Counter-evidence)."] };
+        } else if (graph === "crux-evidence") {
+          const id = input.sources[0].id;
+          output = {
+            evidence_status: "balanced",
+            claims: [{ id: `C${input.first_claim_number}`, text: "41% of micro businesses would pay for software that helps them get credit.", source_ids: [id], category: "pricing", stance: "supports", quotes: [{ source_id: id, text: "41% of micro businesses said they would pay for software that helps them get credit" }], unmatched_numbers: [] }],
+            sources: [{ id, kind: "research", flags: [] }],
+            fact_check: { extracted: 1, dropped: 0, merged: 0, flagged: 0 },
+            warnings: [],
+          };
+        } else {
+          output = reviseOut(input);
+        }
+        return { output: output as T, graph, graph_id: `gr_${graph}`, run_id: `run_${graph}`, duration_ms: 1 };
+      },
+    };
+    return { runner, calls };
+  }
+
+  it("plans on crux-plan, fact-checks on crux-evidence, revises on crux-revise and recounts the metrics", async () => {
+    const original = await reviewedReport();
+    const newId = `C${original.research!.claims.length + 1}`;
+    const { runner, calls } = graphStub((input) => ({
+      responses: [
+        { dimension: input.critiques[0].dimension, critique: input.critiques[0].critique, research_query: input.critiques[0].research_query, status: "addressed", response: "A second survey agrees.", claim_ids: [newId, "C999"] },
+        { dimension: input.critiques[1].dimension, critique: input.critiques[1].critique, research_query: "", status: "not_addressed", response: "No search was planned.", claim_ids: [] },
+      ],
+      conclusion: { final_statement: "A credit-linked product is viable.", confidence: "medium", confidence_rationale: "Two surveys agree.", key_supporting_claim_ids: [newId], key_challenging_claim_ids: [], uncertainties: [], next_validation_steps: [] },
+      changes: [],
+      metrics: { facts: { before: 0, after: 0 }, facts_against: { before: 0, after: 0 }, flagged_figures: { before: 0, after: 0 }, strong_sources: { before: 0, after: 0 }, confidence: { before: "low", after: "medium" }, critiques: { total: 2, addressed: 1, partly: 0, not_addressed: 1 } },
+      confidence_tempered: true,
+      warnings: [],
+    }));
+    const revised = await reviseWithFeedback(original, { reasoning: new MockReasoning(), search: searchWith([newSource]), graphs: runner });
+
+    expect(calls.map((c) => c.graph)).toEqual(["crux-plan", "crux-evidence", "crux-revise"]);
+    expect(calls[0].input.critiques).toHaveLength(2);
+    expect(calls[1].input).toMatchObject({ follow_up: true, first_claim_number: original.research!.claims.length + 1 });
+    expect(calls[2].input.new_claim_ids).toEqual([newId]);
+    expect(revised.engine).toBe("graphs");
+    expect(revised.revision!.responses[0].claim_ids).toEqual([newId]);
+    expect(revised.revision!.responses[1].research_query).toBe("");
+    // Crux's own count wins over the graph's.
+    expect(revised.revision!.metrics.facts).toEqual({ before: original.research!.claims.length, after: original.research!.claims.length + 1 });
+    expect(revised.revision!.warnings.join(" ")).toMatch(/counts differed/);
+    expect(revised.revision!.warnings.join(" ")).toMatch(/set it back/);
+    expect(revised.revision!.graph_runs!.map((r) => r.graph)).toEqual(["crux-plan", "crux-evidence", "crux-revise"]);
   });
 });

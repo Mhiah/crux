@@ -15,11 +15,13 @@ const bool: JsonSchema = { type: "boolean" };
 const strEnum = (values: readonly string[]): JsonSchema => ({ type: "string", enum: values });
 const arr = (items: JsonSchema): JsonSchema => ({ type: "array", items });
 const strs = arr(str());
-const obj = (properties: Record<string, JsonSchema>, optional: string[] = []): JsonSchema => ({
+/** The console requires every property in `required`; an optional one is nullable instead (sent as null). */
+const orNull = (s: JsonSchema): JsonSchema => ({ ...s, type: [s.type as string, "null"] });
+const obj = (properties: Record<string, JsonSchema>, nullable: string[] = []): JsonSchema => ({
   type: "object",
   additionalProperties: false,
-  properties,
-  required: Object.keys(properties).filter((k) => !optional.includes(k)),
+  properties: Object.fromEntries(Object.entries(properties).map(([k, v]) => [k, nullable.includes(k) ? orNull(v) : v])),
+  required: Object.keys(properties),
 });
 
 const CONFIDENCE = strEnum(["low", "medium", "high"]);

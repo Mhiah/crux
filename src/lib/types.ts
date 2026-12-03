@@ -193,6 +193,8 @@ export type Revision = {
   /** Conclusion of the original report, kept for side-by-side comparison. */
   original_conclusion: { final_statement: string; confidence: Confidence };
   warnings: string[];
+  /** Graph Sharding runs behind this revision, when it ran on Crux's graphs. */
+  graph_runs?: GraphRunRecord[];
 };
 
 export type Stage = "research" | "thesis" | "stress_test" | "reevaluation" | "conclusion" | "what_changed";
@@ -205,7 +207,12 @@ export type ReasoningAudit = {
   input_refs: string[]; // ids of the records this stage was given
   output: unknown;
   warnings: string[]; // e.g. citations to ids that don't exist, stripped before saving
+  /** Graph Sharding runs behind this stage, when the report ran on Crux's graphs (docs/graphs). */
+  graph_runs?: GraphRunRecord[];
 };
+
+/** One run of a Graph Sharding graph; run_id opens it in the graph's Runs panel in the SERV console. */
+export type GraphRunRecord = { graph: string; graph_id: string; run_id: string | null; duration_ms: number };
 
 export type ProjectStatus = "running" | "complete" | "failed";
 
@@ -231,6 +238,8 @@ export type ResearchProject = {
   error: string | null;
   /** Why a mock run is on sample data, when it fell back from a live run that ran out of credits. */
   notice?: string;
+  /** "graphs" when the report ran on Crux's Graph Sharding graphs; absent for direct SERV calls. */
+  engine?: "graphs";
 };
 
 /** Events streamed to the client as NDJSON while the pipeline runs. */

@@ -28,12 +28,12 @@ export async function POST(req: Request, ctx: RouteContext<"/api/research/[id]/r
     const blocker = revisionBlocker(original);
     if (blocker) return reply({ error: blocker }, 409);
 
-    const { reasoning, search } = getProviders();
+    const { reasoning, search, graphs } = getProviders();
     if (reasoning.mode !== "live" || search.mode !== "live") return reply({ error: "SERV and Tavily keys are needed to improve a report." }, 503);
     const limited = await takeAllowance(req, "improve");
     if (limited) return reply({ error: limited }, 429);
     allowanceTaken = true;
-    const revised = await reviseWithFeedback(original, { reasoning, search });
+    const revised = await reviseWithFeedback(original, { reasoning, search, graphs });
     await saveProject(revised);
     original.revisions = [...(original.revisions ?? []), revised.id];
     await saveProject(original);

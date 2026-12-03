@@ -132,52 +132,8 @@ export async function collectResearch(
 
   // Given queries are few and targeted, so each also gets the research-and-official pass.
   const primaryPass = options.queries ? queries.length : PRIMARY_PASS_QUERIES;
-  const searches = [
-    ...queries.map((q) => ({ query: q, domains: undefined })),
-    ...queries.slice(0, primaryPass).map((q) => ({ query: q, domains: PRIMARY_DOMAINS })),
-  ];
-  const settled = await Promise.allSettled(searches.map((s) => search.search(s.query, RESULTS_PER_QUERY, { domains: s.domains })));
-  const noCredits = settled.find((r) => r.status === "rejected" && r.reason instanceof OutOfCredits);
-  if (noCredits) throw (noCredits as PromiseRejectedResult).reason;
-  const perQuery: Omit<Source, "id">[][] = settled.map((r, i) => {
-    if (r.status === "rejected") {
-      const where = searches[i].domains ? " (research and official sites)" : "";
-      warnings.push(`Search failed for "${searches[i].query}"${where}: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`);
-      return [];
-    }
-    // Only web links: a result's URL becomes a clickable link in the report.
-    return r.value.filter((hit) => /^https?:\/\//i.test(hit.url) && !options.excludeUrls?.has(hit.url)).map((hit) => {
-      const kind = classifySource(hit.url);
-      return {
-        url: hit.url,
-        title: hit.title,
-        publisher: publisherOf(hit.url),
-        published_date: hit.published_date,
-        excerpt: hit.content.slice(0, MAX_EXCERPT_CHARS),
-        relevance: hit.score,
-        kind,
-        flags: sourceFlags(kind, hit.published_date),
-      };
-    });
-  });
-  // Follow-up research answers critiques about verification, so company pages, blogs and
-  // social posts are left out whenever better sources were found.
-  if (options.preferStrong) {
-    const strong = perQuery.map((list) => list.filter((s) => sourceRank(s.kind) <= 1));
-    if (strong.some((l) => l.length > 0)) perQuery.splice(0, perQuery.length, ...strong);
-    else warnings.push("The follow-up searches found only company sites, blogs or social posts.");
-  }
-
-  if (perQuery.every((l) => l.length === 0)) {
-    if (options.allowEmpty) {
-      warnings.push("The follow-up searches found no sources the report doesn't already use.");
-      return empty(queries);
-    }
-    throw new Error("Research found no sources. Check the search provider and try a different question.");
-  }
-
-  const firstSource = options.firstSourceNumber ?? 1;
-  const sources: Source[] = pickSources(perQuery, options.maxSources ?? MAX_SOURCES).map((s, i) => ({ id: `S${firstSource + i}`, ...s }));
+  const sources = await searchSources(queries, primaryPass, search, options, warnings);
+  if (!sources) return empty(queries);
   const byId = new Map(sources.map((s) => [s.id, s]));
 
   const extracted = await reasoning.reason<{ claims: RawClaim[]; sources?: { source_id: string; kind: string }[] }>({
@@ -246,4 +202,65 @@ export async function collectResearch(
 
   const fact_check = { extracted: extracted.output.claims.length, dropped, merged, flagged: claims.filter((c) => c.unmatched_numbers.length).length };
   return { research: { queries, sources, claims, fact_check }, models, warnings };
+}
+
+/**
+ * Runs the searches (the first `primaryPass` queries a second time on research, official and
+ * industry-report sites only) and picks the sources, numbered S1, S2, ... (or from
+ * options.firstSourceNumber). Returns null when nothing was found and options.allowEmpty is set.
+ * Shared by the direct pipeline and the Graph Sharding one: graphs can't reach the network.
+ */
+export async function searchSources(
+  queries: string[],
+  primaryPass: number,
+  search: SearchProvider,
+  options: CollectOptions,
+  warnings: string[],
+): Promise<Source[] | null> {
+  const searches = [
+    ...queries.map((q) => ({ query: q, domains: undefined })),
+    ...queries.slice(0, primaryPass).map((q) => ({ query: q, domains: PRIMARY_DOMAINS })),
+  ];
+  const settled = await Promise.allSettled(searches.map((s) => search.search(s.query, RESULTS_PER_QUERY, { domains: s.domains })));
+  const noCredits = settled.find((r) => r.status === "rejected" && r.reason instanceof OutOfCredits);
+  if (noCredits) throw (noCredits as PromiseRejectedResult).reason;
+  const perQuery: Omit<Source, "id">[][] = settled.map((r, i) => {
+    if (r.status === "rejected") {
+      const where = searches[i].domains ? " (research and official sites)" : "";
+      warnings.push(`Search failed for "${searches[i].query}"${where}: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`);
+      return [];
+    }
+    // Only web links: a result's URL becomes a clickable link in the report.
+    return r.value.filter((hit) => /^https?:\/\//i.test(hit.url) && !options.excludeUrls?.has(hit.url)).map((hit) => {
+      const kind = classifySource(hit.url);
+      return {
+        url: hit.url,
+        title: hit.title,
+        publisher: publisherOf(hit.url),
+        published_date: hit.published_date,
+        excerpt: hit.content.slice(0, MAX_EXCERPT_CHARS),
+        relevance: hit.score,
+        kind,
+        flags: sourceFlags(kind, hit.published_date),
+      };
+    });
+  });
+  // Follow-up research answers critiques about verification, so company pages, blogs and
+  // social posts are left out whenever better sources were found.
+  if (options.preferStrong) {
+    const strong = perQuery.map((list) => list.filter((s) => sourceRank(s.kind) <= 1));
+    if (strong.some((l) => l.length > 0)) perQuery.splice(0, perQuery.length, ...strong);
+    else warnings.push("The follow-up searches found only company sites, blogs or social posts.");
+  }
+
+  if (perQuery.every((l) => l.length === 0)) {
+    if (options.allowEmpty) {
+      warnings.push("The follow-up searches found no sources the report doesn't already use.");
+      return null;
+    }
+    throw new Error("Research found no sources. Check the search provider and try a different question.");
+  }
+
+  const firstSource = options.firstSourceNumber ?? 1;
+  return pickSources(perQuery, options.maxSources ?? MAX_SOURCES).map((s, i) => ({ id: `S${firstSource + i}`, ...s }));
 }
