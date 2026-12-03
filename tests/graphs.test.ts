@@ -122,6 +122,9 @@ describe("runResearch on graphs", () => {
     ]);
     expect(project.audit[0].graph_runs?.map((r) => r.run_id)).toEqual(["run-crux-plan", "run-crux-evidence"]);
     expect(project.audit[1].graph_runs?.[0]).toMatchObject({ graph: "crux-reason", graph_id: "gr_reason" });
+    const conclusion = project.audit.find((a) => a.stage === "conclusion")!;
+    expect(conclusion.notes).toEqual(['A decision step chose the "qualified" conclusion writer.']);
+    expect(conclusion.warnings.some((w) => w.includes("route"))).toBe(false);
     expect(project.conclusion).not.toBeNull();
     expect(project.what_changed?.assumptions.length).toBe(project.thesis?.assumptions.length);
 

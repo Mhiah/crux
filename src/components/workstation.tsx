@@ -646,7 +646,10 @@ function ReasoningView({ project }: { project: ResearchProject }) {
 
 function Log({ project }: { project: ResearchProject }) {
   if (project.audit.length === 0) return null;
-  const warnings = project.audit.reduce((n, a) => n + a.warnings.length, 0);
+  // Reports saved before notes existed kept the conclusion route among the warnings.
+  const isRouteNote = (w: string) => w.startsWith("Conclusion route: ");
+  const routeNote = (w: string) => `A decision step chose the "${w.slice("Conclusion route: ".length).replace(/\.$/, "")}" conclusion writer.`;
+  const warnings = project.audit.reduce((n, a) => n + a.warnings.filter((w) => !isRouteNote(w)).length, 0);
   // One crux-reason run covers several stages; show each graph run once, under its first stage.
   const shown = new Set<string>();
   const firstRuns = project.audit.map((a) =>
@@ -676,7 +679,12 @@ function Log({ project }: { project: ResearchProject }) {
                 Graph Sharding: {r.graph} ({r.graph_id}){r.run_id ? `, run ${r.run_id}` : ""}, {(r.duration_ms / 1000).toFixed(1)}s
               </p>
             ))}
-            {a.warnings.map((w) => (
+            {[...(a.notes ?? []), ...a.warnings.filter(isRouteNote).map(routeNote)].map((n) => (
+              <p key={n} className="mt-1 text-xs text-muted">
+                {n}
+              </p>
+            ))}
+            {a.warnings.filter((w) => !isRouteNote(w)).map((w) => (
               <p key={w} className="mt-1 text-xs text-warn">
                 {w}
               </p>

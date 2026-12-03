@@ -209,6 +209,8 @@ export type ReasoningAudit = {
   warnings: string[]; // e.g. citations to ids that don't exist, stripped before saving
   /** Graph Sharding runs behind this stage, when the report ran on Crux's graphs (docs/graphs). */
   graph_runs?: GraphRunRecord[];
+  /** Plain information about the stage, such as which way a decision step routed it. Not a warning. */
+  notes?: string[];
 };
 
 /** One run of a Graph Sharding graph; run_id opens it in the graph's Runs panel in the SERV console. */

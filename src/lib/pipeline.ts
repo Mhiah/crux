@@ -52,13 +52,13 @@ export async function runResearch(question: string, deps: PipelineDeps): Promise
   async function stage<T>(
     name: Stage,
     inputRefs: string[],
-    run: () => Promise<{ output: T; model: string | null; warnings: string[]; graph_runs?: GraphRunRecord[] }>,
+    run: () => Promise<{ output: T; model: string | null; warnings: string[]; graph_runs?: GraphRunRecord[]; notes?: string[] }>,
     apply: (output: T) => void,
   ) {
     current = name;
     onEvent({ type: "stage_started", stage: name });
     const started = Date.now();
-    const { output, model, warnings, graph_runs } = await run();
+    const { output, model, warnings, graph_runs, notes } = await run();
     apply(output);
     const audit: ReasoningAudit = {
       stage: name,
@@ -69,6 +69,7 @@ export async function runResearch(question: string, deps: PipelineDeps): Promise
       output,
       warnings,
       ...(graph_runs?.length ? { graph_runs } : {}),
+      ...(notes?.length ? { notes } : {}),
     };
     project.audit.push(audit);
     onEvent({ type: "stage_completed", stage: name, audit, project: structuredClone(project) });
@@ -93,8 +94,8 @@ export async function runResearch(question: string, deps: PipelineDeps): Promise
     const claimIds = research.claims.map((c) => c.id);
 
     let reasoned: GraphReasoning | null = null;
-    const fromGraph = <T,>(output: T, warnings: string[] = []) =>
-      Promise.resolve({ output, model: graphModel([reasoned!.run]), warnings, graph_runs: [reasoned!.run] });
+    const fromGraph = <T,>(output: T, warnings: string[] = [], notes: string[] = []) =>
+      Promise.resolve({ output, model: graphModel([reasoned!.run]), warnings, graph_runs: [reasoned!.run], notes });
     await stage(
       "thesis",
       claimIds,
@@ -109,7 +110,7 @@ export async function runResearch(question: string, deps: PipelineDeps): Promise
     const challengeIds = r.stress_test.challenges.map((c) => c.id);
     await stage("stress_test", [...claimIds, ...assumptionIds], () => fromGraph(r.stress_test), (s) => (project.stress_test = s));
     await stage("reevaluation", [...claimIds, ...assumptionIds, ...challengeIds], () => fromGraph(r.reevaluation), (x) => (project.reevaluation = x));
-    await stage("conclusion", [...claimIds, ...assumptionIds, ...challengeIds], () => fromGraph(r.conclusion, [`Conclusion route: ${r.route}.`]), (c) => (project.conclusion = c));
+    await stage("conclusion", [...claimIds, ...assumptionIds, ...challengeIds], () => fromGraph(r.conclusion, [], [`A decision step chose the "${r.route}" conclusion writer.`]), (c) => (project.conclusion = c));
     await stage("what_changed", [...assumptionIds, ...challengeIds], () => fromGraph(r.what_changed), (w) => (project.what_changed = w));
   }
 
