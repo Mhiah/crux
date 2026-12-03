@@ -24,6 +24,16 @@ export async function POST(req: Request) {
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
+      // A graph run can keep the line silent for minutes (crux-reason alone takes about two).
+      // A blank line every 10 seconds keeps proxies and mobile networks from dropping the
+      // connection as idle; the page skips blank lines.
+      const heartbeat = setInterval(() => {
+        try {
+          controller.enqueue(encoder.encode("\n"));
+        } catch {
+          clearInterval(heartbeat);
+        }
+      }, 10_000);
       try {
         await runResearch(question, {
           ...providers,
@@ -32,6 +42,7 @@ export async function POST(req: Request) {
           onEvent: (event) => controller.enqueue(encoder.encode(JSON.stringify(event) + "\n")),
         });
       } finally {
+        clearInterval(heartbeat);
         controller.close();
       }
     },

@@ -39,7 +39,9 @@ export class ServGraphs implements GraphRunner {
 
   constructor(apiKey: string, private ids: GraphIds, client?: ResponsesClient) {
     // A run makes several model calls in a row, so it takes longer than one completion.
-    this.client = client ?? new OpenAI({ apiKey, baseURL: SERV_BASE_URL, timeout: 10 * 60_000, maxRetries: 1 });
+    // No automatic retry: a second crux-reason run would not fit in Vercel's 300-second limit,
+    // and the request would be cut off with no error shown.
+    this.client = client ?? new OpenAI({ apiKey, baseURL: SERV_BASE_URL, timeout: 280_000, maxRetries: 0 });
   }
 
   async run<T>(graph: GraphName, input: unknown): Promise<GraphRun<T>> {
