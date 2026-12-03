@@ -10,9 +10,62 @@ Crux uses SERV Reasoning to investigate a difficult business question, build a t
 
 Most AI research tools find support for an answer and write it up confidently. Even a tool that criticises itself is still marking its own homework. Crux adds an outside critic.
 
-Built on [SERV Reasoning](https://docs.openserv.ai/serv-reasoning/why) (OpenServ) for every reasoning step, [Tavily](https://tavily.com) for web search, and [Reppo](https://www.reppofoundation.org/evaluation-api) for independent review.
+Built on [SERV Reasoning](https://docs.openserv.ai/serv-reasoning/why) (OpenServ) for every reasoning step, run as four Graph Sharding graphs, [Tavily](https://tavily.com) for web search, and [Reppo](https://www.reppofoundation.org/evaluation-api) for independent review.
 
 ![The Crux home page: Research that agrees, crossed out, challenges itself.](docs/screenshots/s2-home-after.png)
+
+## What's new: Crux runs on Graph Sharding
+
+Crux used to be one long chain of model calls: every step, even the ones that only sort a list or check a quote, went through a model. With OpenServ's **Graph Sharding**, the same work runs as four graphs of small, typed steps. Each graph is called like a model, with its `gr_` id as the model name, and every run is recorded step by step in the SERV console.
+
+The rule for the split: **code wherever the answer can be computed, a decision only where a branch needs judgement, and an agent only where text has to be written, on the cheapest model that does the job well.**
+
+```mermaid
+flowchart LR
+  Q[Question] --> P
+  subgraph P["crux-plan"]
+    P1[Script: new question or follow-up?] --> P2[Agent: plan searches<br/>GPT-6-Luna] --> P3[Script: order them,<br/>case against first]
+  end
+  P --> T["Crux code: 12 Tavily searches,<br/>pick 20 sources"]
+  T --> E
+  subgraph E["crux-evidence"]
+    E1[Script: format sources] --> E2[Agent: extract facts + quotes<br/>GPT-6-Luna] --> E3[Script: fact check every quote] --> E4{Decision: is the<br/>evidence balanced?}
+  end
+  E --> R
+  subgraph R["crux-reason"]
+    R1[Agent: thesis] --> R2[Script: check IDs] --> R3[Agent: stress test] --> R4[Script: check IDs] --> R5[Agent: re-evaluate] --> R6[Script: check IDs] --> R7{Decision: stands, qualified,<br/>overturned or insufficient?} --> R8[Agent: one of 4<br/>conclusion writers] --> R9[Script: what changed]
+  end
+  R --> Report
+  Report -->|Reppo critiques| P
+  P -->|follow-up searches| T2["Crux code: one search<br/>per critique"] --> E
+  E -->|new facts| V
+  subgraph V["crux-revise"]
+    V1[Script: format the record] --> V2[Agent: answer every critique,<br/>revise the conclusion] --> V3{Decision: did confidence<br/>rise without new facts?} --> V5[Script: measure what improved]
+    V3 -->|yes| V4[Agent: temper confidence] --> V5
+  end
+```
+
+| Graph | What it does | Steps |
+| --- | --- | --- |
+| **crux-plan** | Plans the searches for a new question, or one search per critique after a Reppo review | 3 scripts, 2 agents (GPT-6-Luna) |
+| **crux-evidence** | Extracts facts with their exact quotes, fact-checks every quote and figure in code, and judges whether the evidence is balanced, one-sided, off target or empty | 6 scripts, 1 agent (GPT-6-Luna), 1 decision (Jev) |
+| **crux-reason** | Thesis, stress test, re-evaluation and conclusion, with a script after each agent that numbers the records and removes citations to records that don't exist; a decision picks how the conclusion must be written | Agents on GPT-6.2 Sol, scripts, 1 decision (Jev) |
+| **crux-revise** | The Reppo loop: answers every critique, revises the conclusion, catches a confidence rise the new facts don't carry, and measures what improved | Agents on GPT-6.2 Sol, scripts, 1 decision (Jev) |
+
+**Why this split.**
+
+- **Code wherever possible.** Ordering the searches, formatting the evidence, checking that every quote really is in its source, flagging figures a quote doesn't contain, numbering records, removing dead citations, assembling What changed and counting what improved are all script steps. They cost nothing and give the same answer every time. The console generated tests for each script, and they pass.
+- **Decisions where a branch needs judgement.** Is the evidence balanced or one-sided? Did the thesis stand, need conditions, get overturned, or is the evidence too thin to say? Did a revision raise its confidence without new facts to carry it? Each one routes the run to a different next step.
+- **The right model for each agent.** Planning searches and extracting quoted facts are reading and copying tasks, so they run on GPT-6-Luna ($0.13 per million input tokens). Forming the thesis, attacking it, judging it and writing the conclusion are the hard reasoning, so they run on GPT-6.2 Sol.
+- **Two graphs work as one.** The Reppo loop reuses crux-plan (its follow-up branch) and crux-evidence, then hands over to crux-revise.
+
+**The web searches stay in Crux's code.** Script steps run in a sandbox with no network, so Crux runs the Tavily searches and picks the sources between crux-plan and crux-evidence.
+
+**Crux still checks the graphs.** After crux-evidence, Crux checks every quote again with its own code, and after crux-reason and crux-revise it checks every cited ID again and recounts the improvement metrics. A faulty step can't put a made-up quote, a dead citation or a wrong count in a report.
+
+**Every report says where it ran.** The technical log under a report names the graph behind each step, with its run ID, so the run can be opened in the console's Runs panel.
+
+To use the graphs, set the four `gr_` ids (see [Run it locally](#run-it-locally)). Without them, Crux makes direct SERV calls as before. The prompts the graphs were generated from, and their input and output schemas, are in [docs/graphs](docs/graphs).
 
 ## What's new: independent review by Reppo
 
@@ -277,6 +330,8 @@ npm run dev                  # open http://localhost:3000
 | `KV_REST_API_URL` + `KV_REST_API_TOKEN` | Redis storage on Vercel (added by the Upstash integration), or `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` |
 | `SERV_MODEL` | Model to use through SERV (default `gpt-5.4-mini`) |
 | `SERV_SHADOW_AGENT` | `1` adds SERV's shadow-agent check to each step (extra calls) |
+| `CRUX_GRAPH_PLAN`, `CRUX_GRAPH_EVIDENCE`, `CRUX_GRAPH_REASON`, `CRUX_GRAPH_REVISE` | The `gr_` ids of the four graphs. When all four are set, live runs and revisions run on Graph Sharding |
+| `CRUX_GRAPHS` | `0` switches back to direct SERV calls without removing the ids |
 
 Locally, reports are saved as files and reopen at `/research/:id`. Other commands:
 
@@ -294,8 +349,9 @@ npm run build
 1. Import the GitHub repo in Vercel. The defaults (Next.js, `npm run build`) are right.
 2. In **Settings → Environment Variables**, add `SERV_API_KEY` and `TAVILY_API_KEY` for Production.
 3. For saved reports and Independent review: connect **Storage → Upstash Redis** to the project for Production (it adds the `KV_` variables), and add `REPPO_API_KEY`, `CRUX_REVIEW_ACCESS_TOKEN` and `REPPO_REVIEW_ENABLED=1`.
-4. Redeploy (**Deployments → ⋯ → Redeploy**), because variables only apply to deployments made after they're added.
-5. Check it at `/reppo-connect`: enter the owner key, and it confirms Reppo and Redis without submitting anything.
+4. For Graph Sharding: add `CRUX_GRAPH_PLAN`, `CRUX_GRAPH_EVIDENCE`, `CRUX_GRAPH_REASON` and `CRUX_GRAPH_REVISE`, each set to that graph's `gr_` id from the SERV console.
+5. Redeploy (**Deployments → ⋯ → Redeploy**), because variables only apply to deployments made after they're added.
+6. Check it at `/reppo-connect`: enter the owner key, and it confirms Reppo and Redis without submitting anything.
 
 Without Redis, reports aren't saved and the Independent review step stays hidden. If SERV or Tavily credits run out, Crux shows the sample report instead, with a notice saying so.
 
@@ -318,6 +374,7 @@ src/
     refs.tsx                  Audit-trail panel
   lib/
     pipeline.ts               Runs the steps and records the audit trail
+    graphs/                   Graph Sharding: client, schemas, research, reasoning
     revise.ts                 Learning from the review: focused searches, revision, metrics
     reasoning/                SERV client, prompts, strict schemas, steps
     research/                 Search, source selection, fact check, source labels
@@ -326,6 +383,7 @@ src/
     plain.ts, trace.ts        Plain-language citations and the audit trail
     types.ts                  The data model
 tests/                        Vitest unit tests
+docs/graphs/                  Graph Sharding prompts and input and output schemas
 docs/screenshots/             The images in this README
 docs/S2_TASKS.md              Task tracker
 ```

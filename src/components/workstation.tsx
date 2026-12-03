@@ -661,6 +661,11 @@ function Log({ project }: { project: ResearchProject }) {
                 {(a.duration_ms / 1000).toFixed(1)}s{a.model ? ` · ${a.model}` : " · assembled, no model call"}
               </span>
             </p>
+            {a.graph_runs?.map((r) => (
+              <p key={`${r.graph}-${r.run_id}`} className="mt-1 text-xs text-muted">
+                Graph Sharding: {r.graph} ({r.graph_id}){r.run_id ? `, run ${r.run_id}` : ""}, {(r.duration_ms / 1000).toFixed(1)}s
+              </p>
+            ))}
             {a.warnings.map((w) => (
               <p key={w} className="mt-1 text-xs text-warn">
                 {w}
