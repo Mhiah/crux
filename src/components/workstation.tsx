@@ -647,13 +647,23 @@ function ReasoningView({ project }: { project: ResearchProject }) {
 function Log({ project }: { project: ResearchProject }) {
   if (project.audit.length === 0) return null;
   const warnings = project.audit.reduce((n, a) => n + a.warnings.length, 0);
+  // One crux-reason run covers several stages; show each graph run once, under its first stage.
+  const shown = new Set<string>();
+  const firstRuns = project.audit.map((a) =>
+    (a.graph_runs ?? []).filter((r) => {
+      const k = `${r.graph_id}:${r.run_id ?? ""}`;
+      if (shown.has(k)) return false;
+      shown.add(k);
+      return true;
+    }),
+  );
   return (
     <details className="rounded-xl border border-line p-4 text-sm print:hidden">
       <summary className="cursor-pointer font-medium">
         Technical log <span className="font-normal text-muted">· {warnings ? `${warnings} warning${warnings === 1 ? "" : "s"}` : "no warnings"}</span>
       </summary>
       <ul className="mt-3 space-y-3">
-        {project.audit.map((a) => (
+        {project.audit.map((a, i) => (
           <li key={a.stage}>
             <p>
               <span className="font-medium">{STAGES.find((s) => s.key === a.stage)?.label}</span>{" "}
@@ -661,7 +671,7 @@ function Log({ project }: { project: ResearchProject }) {
                 {(a.duration_ms / 1000).toFixed(1)}s{a.model ? ` · ${a.model}` : " · assembled, no model call"}
               </span>
             </p>
-            {a.graph_runs?.map((r) => (
+            {firstRuns[i].map((r) => (
               <p key={`${r.graph}-${r.run_id}`} className="mt-1 text-xs text-muted">
                 Graph Sharding: {r.graph} ({r.graph_id}){r.run_id ? `, run ${r.run_id}` : ""}, {(r.duration_ms / 1000).toFixed(1)}s
               </p>
